@@ -13,7 +13,6 @@ object ApiHandlers {
     private val ctx: Context? get() = ApiServer.appContext
     private fun p() = Prefs
 
-    // ==================== الحالة ====================
     fun status(): JSONObject {
         val st = JSONObject()
         st.put("study", JSONObject().put("phase", if (p().lockActive) "study" else "idle"))
@@ -26,7 +25,6 @@ object ApiHandlers {
         return st
     }
 
-    // ==================== الحصة ====================
     fun quota(): JSONObject {
         val phoneUsed = p().usedBytes
         val pcUsed = p().lastPcUsed
@@ -50,7 +48,6 @@ object ApiHandlers {
         return quota()
     }
 
-    // ==================== المهام ====================
     fun tasks(): JSONObject {
         val raw = p().tasksJson
         val arr = try { JSONArray(raw) } catch (_: Exception) { JSONArray() }
@@ -87,7 +84,6 @@ object ApiHandlers {
         return JSONObject().put("items", arr)
     }
 
-    // ==================== الجدول ====================
     fun schedule(): JSONObject {
         val raw = p().scheduleJson
         val arr = try { JSONArray(raw) } catch (_: Exception) { JSONArray() }
@@ -105,7 +101,6 @@ object ApiHandlers {
         return JSONObject().put("days", days)
     }
 
-    // ==================== المنبهات ====================
     fun alarms(): JSONObject {
         val raw = p().alarmsJson
         val arr = try { JSONArray(raw) } catch (_: Exception) { JSONArray() }
@@ -144,7 +139,6 @@ object ApiHandlers {
         return JSONObject().put("items", arr)
     }
 
-    // ==================== الصلاة ====================
     fun prayer(): JSONObject {
         val cached = p().timings
         if (cached.isNotEmpty()) {
@@ -172,7 +166,6 @@ object ApiHandlers {
         } catch (_: Exception) { null }
     }
 
-    // ==================== الأحاديث ====================
     private val hadiths = listOf(
         "قال رسول الله ﷺ: «إنما الأعمال بالنيات، وإنما لكل امرئ ما نوى»",
         "قال ﷺ: «من كان يؤمن بالله واليوم الآخر فليقل خيراً أو ليصمت»",
@@ -192,7 +185,6 @@ object ApiHandlers {
         return JSONObject().put("text", hadiths[idx])
     }
 
-    // ==================== السبحة ====================
     private val tasbeehTypes = listOf(
         Triple("سُبْحَانَ اللَّهِ", 33, "t1"),
         Triple("الْحَمْدُ لِلَّهِ", 33, "t2"),
@@ -242,7 +234,6 @@ object ApiHandlers {
         return tasbeeh()
     }
 
-    // ==================== الإعدادات ====================
     fun settings(): JSONObject {
         return JSONObject()
             .put("only_wifi", p().onlyWifi)
@@ -262,7 +253,6 @@ object ApiHandlers {
         return settings()
     }
 
-    // ==================== السيرفر ====================
     fun server(): JSONObject {
         return JSONObject()
             .put("ip", ApiServer.ipAddress())
@@ -273,25 +263,36 @@ object ApiHandlers {
     }
 
     fun serverAction(body: JSONObject): JSONObject {
+        val c = ctx
         when (body.optString("action", "")) {
-            "start" -> { ApiServer.start(ctx!!); p().serverEnabled = true }
-            "stop" -> { ApiServer.stop(); p().serverEnabled = false }
+            "start" -> {
+                if (c != null) ApiServer.start(c)
+                p().serverEnabled = true
+            }
+            "stop" -> {
+                ApiServer.stop()
+                p().serverEnabled = false
+            }
             "toggle" -> {
-                if (ApiServer.isRunning()) { ApiServer.stop(); p().serverEnabled = false }
-                else { ApiServer.start(ctx!!); p().serverEnabled = true }
+                if (ApiServer.isRunning()) {
+                    ApiServer.stop()
+                    p().serverEnabled = false
+                } else {
+                    if (c != null) ApiServer.start(c)
+                    p().serverEnabled = true
+                }
             }
         }
         return server()
     }
 
-    // ==================== المصحف ====================
     fun quranPage(page: Int): ByteArray? {
-        val p = page.coerceIn(1, 604)
+        val pg = page.coerceIn(1, 604)
         val urls = listOf(
-            "https://quran.islam-db.com/data/pages/quranpages_1024/images/page%03d.png".format(p),
-            "https://android.quran.com/data/width_1024/page%03d.png".format(p)
+            "https://quran.islam-db.com/data/pages/quranpages_1024/images/page%03d.png".format(pg),
+            "https://android.quran.com/data/width_1024/page%03d.png".format(pg)
         )
-        urls.forEach { u ->
+        for (u in urls) {
             try {
                 val c = URL(u).openConnection() as HttpURLConnection
                 c.connectTimeout = 6000
