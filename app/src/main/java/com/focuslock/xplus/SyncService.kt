@@ -160,4 +160,88 @@ class SyncService : Service() {
     }
 
     @Suppress("DEPRECATION")
-    private fun onWifi
+    private fun onWifi(): Boolean {
+        val cm = getSystemService(ConnectivityManager::class.java)
+        for (n in cm.allNetworks) {
+            val c = cm.getNetworkCapabilities(n) ?: continue
+            if (c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return true
+        }
+        return false
+    }
+
+    private fun setVpn(want: Boolean) {
+        if (want == BlockVpnService.running) return
+        if (want && VpnService.prepare(this) != null) {
+            setText("⚠ فعّل صلاحية حجب النت من التطبيق (الصلاحيات ← VPN)")
+            return
+        }
+        try {
+            startService(Intent(this, BlockVpnService::class.java).setAction(if (want) "start" else "stop"))
+        } catch (_: Exception) {}
+    }
+
+    private val prayerNames = mapOf(
+        "Fajr" to "الفجر",
+        "Dhuhr" to "الظهر",
+        "Asr" to "العصر",
+        "Maghrib" to "المغرب",
+        "Isha" to "العشاء"
+    )
+
+    private fun adhanCheck() {
+        if (!Prefs.adhanEnabled) return
+        val t = Prefs.timings
+        if (t.isEmpty()) return
+        val js = try { JSONObject(t) } catch (_: Exception) { return }
+        val now = Date()
+        val hm = SimpleDateFormat("HH:mm", Locale.US).format(now)
+        val day = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(now)
+        for ((k, ar) in prayerNames) {
+            if (js.optString(k).take(5) == hm && Prefs.adhanFired != day + k) {
+                Prefs.adhanFired = day + k
+                val n = Notification.Builder(this, "adhan")
+                    .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+                    .setContentTitle("🕌 حان الآن وقت صلاة $ar")
+                    .setContentText("حيّ على الصلاة")
+                    .setAutoCancel(true)
+                    .build()
+                getSystemService(NotificationManager::class.java).notify(2, n)
+            }
+        }
+    }
+
+    private fun createChannels() {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(
+            NotificationChannel("sync", "الحالة", NotificationManager.IMPORTANCE_LOW)
+        )
+        val ch = NotificationChannel("adhan", "الأذان", NotificationManager.IMPORTANCE_HIGH)
+        ch.setSound(
+            Settings.System.DEFAULT_ALARM_ALERT_URI,
+            AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ALARM)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+        )
+        nm.createNotificationChannel(ch)
+    }
+
+    private fun buildNotif(text: String): Notification {
+        val pi = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
+        )
+        return Notification.Builder(this, "sync")
+            .setSmallIcon(android.R.drawable.ic_lock_idle_lock)
+            .setContentTitle("FocusLock XPLUS")
+            .setContentText(text)
+            .setContentIntent(pi)
+            .setOngoing(true)
+            .build()
+    }
+
+    private fun setText(t: String) {
+        if (t == lastText) return
+        lastText = t
+        getSystemService(NotificationManager::class.java).notify(1, buildNotif(t))
+    }
+}
