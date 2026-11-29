@@ -85,8 +85,9 @@ class MainActivity : Activity() {
         loadWeb()
 
         box.addView(bar)
-        box.addView(status, LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-        box.addView(web, LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+        box.addView(status, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        val webLp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+box.addView(web, webLp)
         setContentView(box)
     }
 
