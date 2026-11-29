@@ -19,7 +19,6 @@ object Prefs {
     private fun putI(k: String, v: Int) { sp.edit().putInt(k, v).apply() }
     private fun putF(k: String, v: Float) { sp.edit().putFloat(k, v).apply() }
 
-    // ==================== الربط بالكمبيوتر ====================
     var host: String
         get() = s("host")
         set(v) = put("host", v)
@@ -28,7 +27,6 @@ object Prefs {
         get() = s("pin")
         set(v) = put("pin", v)
 
-    /** هل في كمبيوتر مربوط فعلًا (عنوان + PIN). */
     val pcConnected: Boolean
         get() = host.isNotEmpty() && pin.isNotEmpty()
 
@@ -41,7 +39,6 @@ object Prefs {
         lastPcUsed = 0L
     }
 
-    // ==================== الحصة والاستهلاك ====================
     var usedBytes: Long
         get() = sp.getLong("used", 0L)
         set(v) = putL("used", v)
@@ -58,22 +55,18 @@ object Prefs {
         get() = s("month")
         set(v) = put("month", v)
 
-    /** حد الحصة بالبايت (افتراضي 10 GB). */
     var quotaLimitBytes: Long
         get() = sp.getLong("quotaLimit", 10L * 1024 * 1024 * 1024)
         set(v) = putL("quotaLimit", v)
 
-    /** المستخدم طلب قطع النت محليًا (بدون كمبيوتر). */
     var vpnRequested: Boolean
         get() = sp.getBoolean("vpnReq", false)
         set(v) = putB("vpnReq", v)
 
-    /** هل النت مقطوع فعليًا الآن (بتتحدث من SyncService). */
     var blockedNow: Boolean
         get() = sp.getBoolean("blockedNow", false)
         set(v) = putB("blockedNow", v)
 
-    // ==================== القفل ====================
     var lockActive: Boolean
         get() = sp.getBoolean("lock", false)
         set(v) = putB("lock", v)
@@ -86,13 +79,10 @@ object Prefs {
         get() = sp.getStringSet("allowed", emptySet()) ?: emptySet()
         set(v) { sp.edit().putStringSet("allowed", HashSet(v)).apply() }
 
-    // ==================== السيرفر المحلي ====================
-    /** هل المستخدم فعّل السيرفر المحلي على الهاتف. */
     var serverEnabled: Boolean
         get() = sp.getBoolean("serverEnabled", true)
         set(v) = putB("serverEnabled", v)
 
-    // ==================== الصلاة والأذان ====================
     var timings: String
         get() = s("timings")
         set(v) = put("timings", v)
@@ -117,7 +107,6 @@ object Prefs {
         get() = s("cityName")
         set(v) = put("cityName", v)
 
-    // ==================== الإحصائيات ====================
     var lastCycleDay: String
         get() = s("lastCycleDay")
         set(v) = put("lastCycleDay", v)
@@ -130,22 +119,18 @@ object Prefs {
         get() = sp.getInt("streak", 0)
         set(v) = putI("streak", v)
 
-    // ==================== المهام ====================
     var tasksJson: String
         get() = s("tasksJson").ifEmpty { "[]" }
         set(v) = put("tasksJson", v)
 
-    // ==================== الجدول ====================
     var scheduleJson: String
         get() = s("scheduleJson").ifEmpty { "[]" }
         set(v) = put("scheduleJson", v)
 
-    // ==================== المنبهات ====================
     var alarmsJson: String
         get() = s("alarmsJson").ifEmpty { "[]" }
         set(v) = put("alarmsJson", v)
 
-    // ==================== السبحة ====================
     var tasbeehIdx: Int
         get() = sp.getInt("tIdx", 0)
         set(v) = putI("tIdx", v)
@@ -162,12 +147,10 @@ object Prefs {
         get() = sp.getInt("tRounds", 0)
         set(v) = putI("tRounds", v)
 
-    // ==================== الأحاديث ====================
     var hadithCursor: Int
         get() = sp.getInt("hadithCursor", 0)
         set(v) = putI("hadithCursor", v)
 
-    // ==================== مسح كامل ====================
     fun clearAll() {
         sp.edit().clear().apply()
     }
