@@ -10,6 +10,7 @@ import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
@@ -20,7 +21,6 @@ import android.widget.Toast
 class MainActivity : Activity() {
     private lateinit var web: WebView
     private lateinit var status: TextView
-    private lateinit var srvBtn: Button
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
@@ -29,8 +29,9 @@ class MainActivity : Activity() {
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         }
+        // تشغيل السيرفر تلقائي لو مفعل
+        if (Prefs.serverEnabled) ApiServer.start(this)
         buildUi()
-        ApiServer.start(this)
         startSync()
     }
 
@@ -51,7 +52,7 @@ class MainActivity : Activity() {
             textSize = 12f
             setPadding(8, 4, 8, 4)
         }
-        srvBtn = Button(this).apply {
+        val srvBtn = Button(this).apply {
             text = "🌐 السيرفر"
             setTextColor(0xFF10B981.toInt())
             setBackgroundColor(0xFF1B2742.toInt())
@@ -63,23 +64,41 @@ class MainActivity : Activity() {
             setBackgroundColor(0xFF1B2742.toInt())
             setOnClickListener { permsDialog() }
         }
+        val relBtn = Button(this).apply {
+            text = "🔄 إعادة تحميل"
+            setTextColor(0xFF10B981.toInt())
+            setBackgroundColor(0xFF1B2742.toInt())
+            setOnClickListener { web.reload() }
+        }
         bar.addView(srvBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         bar.addView(permBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        bar.addView(relBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
         web = WebView(this).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.allowFileAccess = true
+            settings.allowContentAccess = true
             setBackgroundColor(0xFF0B1120.toInt())
             webViewClient = WebViewClient()
             addJavascriptInterface(Bridge(this@MainActivity), "Android")
         }
-        web.loadUrl("http://127.0.0.1:${ApiServer.PORT}/")
+        loadWeb()
 
         box.addView(bar)
         box.addView(status, LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         box.addView(web, LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
         setContentView(box)
+    }
+
+    private fun loadWeb() {
+        if (ApiServer.isRunning()) {
+            web.loadUrl("http://127.0.0.1:${ApiServer.PORT}/")
+        } else {
+            // fallback: نفتح من assets مباشرة (لكن الـ API مش هيشتغل)
+            web.loadUrl("file:///android_asset/ui/index.html")
+        }
+        refreshStatus()
     }
 
     private fun startSync() {
@@ -98,12 +117,15 @@ class MainActivity : Activity() {
             .setMessage(msg)
             .setPositiveButton(if (running) "إيقاف" else "تشغيل") { _, _ ->
                 if (running) {
-                    ApiServer.stop(); toast("تم إيقاف السيرفر")
+                    ApiServer.stop()
+                    Prefs.serverEnabled = false
+                    toast("تم إيقاف السيرفر")
                 } else {
                     val ok = ApiServer.start(this)
+                    Prefs.serverEnabled = ok
                     toast(if (ok) "تم تشغيل السيرفر على المنفذ ${ApiServer.PORT}" else "فشل تشغيل السيرفر")
                 }
-                refreshStatus()
+                loadWeb()
             }
             .setNegativeButton("إغلاق", null)
             .show()
@@ -136,7 +158,8 @@ class MainActivity : Activity() {
     private fun refreshStatus() {
         val running = ApiServer.isRunning()
         val ip = ApiServer.ipAddress()
-        status.text = if (running) "🟢 السيرفر شغال — http://$ip:${ApiServer.PORT}" else "🔴 السيرفر متوقف"
+        val pc = if (Prefs.pcConnected) " | 🖥 مربوط بالكمبيوتر" else " | مستقل"
+        status.text = if (running) "🟢 http://$ip:${ApiServer.PORT}$pc" else "🔴 السيرفر متوقف$pc"
     }
 
     override fun onResume() { super.onResume(); refreshStatus() }
@@ -145,7 +168,7 @@ class MainActivity : Activity() {
 }
 
 class Bridge(private val act: Activity) {
-    @android.webkit.JavascriptInterface
+    @JavascriptInterface
     fun openPerm(kind: String) {
         act.runOnUiThread {
             when (kind) {
