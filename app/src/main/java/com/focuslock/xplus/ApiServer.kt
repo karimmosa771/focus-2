@@ -42,13 +42,19 @@ object ApiServer {
         server = null
     }
 
-    fun isRunning() = running.get()
+    fun isRunning(): Boolean = running.get()
 
     fun ipAddress(): String {
         try {
-            java.net.NetworkInterface.getNetworkInterfaces().toList().forEach { ni ->
-                ni.inetAddresses.toList().forEach { a ->
-                    if (!a.isLoopbackAddress && a is java.net.Inet4Address) return a.hostAddress ?: ""
+            val ifaces = java.net.NetworkInterface.getNetworkInterfaces()
+            while (ifaces.hasMoreElements()) {
+                val ni = ifaces.nextElement()
+                val addrs = ni.inetAddresses
+                while (addrs.hasMoreElements()) {
+                    val a = addrs.nextElement()
+                    if (!a.isLoopbackAddress && a is java.net.Inet4Address) {
+                        return a.hostAddress ?: ""
+                    }
                 }
             }
         } catch (_: Exception) {}
@@ -65,7 +71,6 @@ object ApiServer {
             val method = parts[0]
             val rawPath = parts[1]
 
-            // headers
             var contentLength = 0
             while (true) {
                 val line = readLine(input) ?: break
@@ -74,8 +79,8 @@ object ApiServer {
                     contentLength = line.substringAfter(":").trim().toIntOrNull() ?: 0
                 }
             }
-            // body (لو POST)
-            val bodyBytes = if (contentLength > 0) {
+
+            val bodyBytes: ByteArray = if (contentLength > 0) {
                 val buf = ByteArray(contentLength)
                 var read = 0
                 while (read < contentLength) {
@@ -85,7 +90,8 @@ object ApiServer {
                 }
                 buf.copyOf(read)
             } else ByteArray(0)
-            val bodyJson = if (bodyBytes.isNotEmpty()) {
+
+            val bodyJson: JSONObject? = if (bodyBytes.isNotEmpty()) {
                 try { JSONObject(String(bodyBytes, Charsets.UTF_8)) } catch (_: Exception) { null }
             } else null
 
@@ -119,10 +125,16 @@ object ApiServer {
 
     private fun serveAsset(out: OutputStream, path: String, mime: String) {
         try {
-            val ctx = appContext ?: return writeResponse(out, 500, "text/plain", "no ctx")
+            val ctx = appContext
+            if (ctx == null) {
+                writeResponse(out, 500, "text/plain", "no ctx")
+                return
+            }
             val bytes = ctx.assets.open(path).readBytes()
             writeResponse(out, 200, mime, bytes)
-        } catch (_: Exception) { writeResponse(out, 404, "text/plain", "missing") }
+        } catch (_: Exception) {
+            writeResponse(out, 404, "text/plain", "missing")
+        }
     }
 
     private fun writeResponse(out: OutputStream, code: Int, mime: String, body: ByteArray) {
@@ -132,8 +144,9 @@ object ApiServer {
         out.flush()
     }
 
-    private fun writeResponse(out: OutputStream, code: Int, mime: String, body: String) =
+    private fun writeResponse(out: OutputStream, code: Int, mime: String, body: String) {
         writeResponse(out, code, mime, body.toByteArray(Charsets.UTF_8))
+    }
 
     private fun handleApi(out: OutputStream, url: String, method: String, body: JSONObject?) {
         try {
@@ -152,8 +165,12 @@ object ApiServer {
                     if (url.startsWith("/api/quran/page/")) {
                         val page = url.substringAfterLast("/").toIntOrNull() ?: 1
                         val bytes = ApiHandlers.quranPage(page)
-                        if (bytes != null) { writeResponse(out, 200, "image/png", bytes); return }
-                        writeResponse(out, 404, "text/plain", "no page"); return
+                        if (bytes != null) {
+                            writeResponse(out, 200, "image/png", bytes)
+                            return
+                        }
+                        writeResponse(out, 404, "text/plain", "no page")
+                        return
                     }
                     writeResponse(out, 404, "application/json", "{\"error\":\"not found\"}")
                     return
