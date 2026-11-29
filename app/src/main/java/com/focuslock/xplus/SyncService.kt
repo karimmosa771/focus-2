@@ -21,19 +21,25 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * الجسر بين الموبايل والكمبيوتر (الكمبيوتر هو الأدمن):
- *  - بيبعت استهلاك الموبايل على الواي فاي للكمبيوتر
- *  - بيقرا حالة الكمبيوتر: النت مقطوع؟ وقت مذاكرة؟ مواقيت الصلاة
- *  - بيطبّق: قطع النت (VPN) + قفل التطبيقات (Accessibility) + إشعار الأذان
+ * خدمة المزامنة والحساب:
+ *  - بتحسب استهلاك الواي فاي محليًا (شغالة دايمًا حتى لو الكمبيوتر مش موجود)
+ *  - لو الكمبيوتر مربوط (Prefs.host مش فاضي): بتاخد أوامره وتبعتله الاستهلاك
+ *  - لو الكمبيوتر مش مربوط أو مش متاح: الهاتف يشتغل مستقل بالكامل
+ *  - بتطبق: قطع النت (VPN) + قفل التطبيقات (Accessibility) + إشعار الأذان
+ *  - مفيش فك حظر تلقائي لما الكمبيوتر يفصل — الهاتف يفضل شغال مستقل
  */
 class SyncService : Service() {
+
     companion object {
-        const val OFFLINE_RELEASE_MS = 10 * 60 * 1000L   // لو الكمبيوتر اختفى 10 دقايق، بنفك الحظر والقفل
+        // لا نفك الحظر تلقائيًا أبدًا. الهاتف يفضل شغال مستقل.
+        const val OFFLINE_RELEASE_MS = Long.MAX_VALUE
+        const val RETRY_PC_EVERY_MS = 60_000L  // نحاول نتصل بالكمبيوتر كل دقيقة لو مربوط
     }
 
     @Volatile private var running = false
     private var worker: Thread? = null
     private var lastOkAt = System.currentTimeMillis()
+    private var lastPcTryAt = 0L
     private var lastText = ""
 
     override fun onBind(i: Intent?): IBinder? = null
@@ -45,9 +51,12 @@ class SyncService : Service() {
     }
 
     override fun onStartCommand(i: Intent?, flags: Int, startId: Int): Int {
-        val n = buildNotif("جاري الاتصال بالكمبيوتر...")
-        if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        else startForeground(1, n)
+        val n = buildNotif("جاري التشغيل...")
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        } else {
+            startForeground(1, n)
+        }
         if (!running) {
             running = true
             worker = Thread { loop() }.apply { isDaemon = true; start() }
@@ -58,8 +67,8 @@ class SyncService : Service() {
     override fun onDestroy() {
         running = false
         worker?.interrupt()
-        Prefs.lockActive = false
-        try { setVpn(false) } catch (_: Exception) {}
+        // ملاحظة: مش بنفك القفل ولا الحظر عند تدمير الخدمة،
+        // لأن ده معناه إن النظام يقدر يفك الحظر لوحده. الحالة بتتحفظ في Prefs.
         super.onDestroy()
     }
 
@@ -67,16 +76,10 @@ class SyncService : Service() {
         while (running) {
             try {
                 tick()
-                lastOkAt = System.currentTimeMillis()
-                setText("🟢 متصل بالكمبيوتر")
             } catch (e: SecurityException) {
                 setText("🔑 كود الـ PIN غلط — اربط تاني")
             } catch (e: Exception) {
-                setText("🔴 الكمبيوتر مش متاح")
-                if (System.currentTimeMillis() - lastOkAt > OFFLINE_RELEASE_MS) {
-                    Prefs.lockActive = false
-                    try { setVpn(false) } catch (_: Exception) {}
-                }
+                // أي خطأ في الكمبيوتر مش بيوقف الحساب المحلي
             }
             try { adhanCheck() } catch (_: Exception) {}
             try { Thread.sleep(5000) } catch (_: InterruptedException) { break }
@@ -84,7 +87,7 @@ class SyncService : Service() {
     }
 
     private fun tick() {
-        // 1) عدّاد استهلاك الواي فاي (بيتحسب حتى لو الكمبيوتر مش متاح)
+        // ============ 1) الحساب المحلي (شغال دايمًا) ============
         val total = wifiBytes()
         if (total >= 0) {
             val last = Prefs.lastTotal
@@ -96,26 +99,83 @@ class SyncService : Service() {
             Prefs.usedBytes = Prefs.usedBytes + delta
             Prefs.lastTotal = total
         }
-        // 2) حالة الكمبيوتر
-        val st = Api.call("/api/status")
-        val q = st.getJSONObject("quota")
-        val month = q.optString("month")
-        val pcUsed = q.optLong("used_bytes")
-        if (Prefs.month != month || pcUsed + 1_000_000L < Prefs.lastPcUsed) Prefs.usedBytes = 0L   // شهر جديد أو تصفير من الكمبيوتر
-        Prefs.month = month
-        Prefs.lastPcUsed = pcUsed
-        // 3) إبلاغ الكمبيوتر باستهلاك الموبايل
-        Api.call("/api/phone_quota", JSONObject()
-            .put("device_name", Build.MODEL ?: "Android")
-            .put("used_bytes", Prefs.usedBytes)
-            .put("quota_bytes", 0)
-            .put("wifi_ssid", ""))
-        // 4) تطبيق أوامر الكمبيوتر
-        Prefs.lockActive = st.optJSONObject("study")?.optString("phase") == "study"
-        val blocked = q.optBoolean("blocked")
-        setVpn(blocked && (!Prefs.onlyWifi || onWifi()))
-        val tm = st.optJSONObject("prayer")?.optJSONObject("timings")
-        if (tm != null) Prefs.timings = tm.toString()
+
+        // ============ 2) الاتصال بالكمبيوتر (اختياري) ============
+        val pcBound = Prefs.host.isNotEmpty() && Prefs.pin.isNotEmpty()
+        if (!pcBound) {
+            // الهاتف مستقل — نطبق الحالة المحلية وخلاص
+            setText("🟢 مستقل — بحسب استهلاكي")
+            applyLocalState()
+            return
+        }
+
+        // لو مربوط، نحاول نتصل بالكمبيوتر كل دقيقة على الأقل
+        val now = System.currentTimeMillis()
+        if (now - lastPcTryAt < RETRY_PC_EVERY_MS && lastOkAt > 0) {
+            // لسه محاولناش قريب، نطبق الحالة المحلية ونكمل
+            applyLocalState()
+            return
+        }
+        lastPcTryAt = now
+
+        try {
+            val st = Api.call("/api/status")
+
+            // بيانات الحصة من الكمبيوتر
+            val q = st.optJSONObject("quota")
+            if (q != null) {
+                val month = q.optString("month")
+                val pcUsed = q.optLong("used_bytes")
+                if (Prefs.month != month || pcUsed + 1_000_000L < Prefs.lastPcUsed) {
+                    Prefs.usedBytes = 0L   // شهر جديد أو تصفير من الكمبيوتر
+                }
+                Prefs.month = month
+                Prefs.lastPcUsed = pcUsed
+            }
+
+            // إبلاغ الكمبيوتر باستهلاك الموبايل
+            try {
+                Api.call("/api/phone_quota", JSONObject()
+                    .put("device_name", Build.MODEL ?: "Android")
+                    .put("used_bytes", Prefs.usedBytes)
+                    .put("quota_bytes", 0)
+                    .put("wifi_ssid", ""))
+            } catch (_: Exception) {}
+
+            // أوامر الكمبيوتر: وقت المذاكرة
+            val phase = st.optJSONObject("study")?.optString("phase")
+            if (phase != null) {
+                Prefs.lockActive = (phase == "study")
+            }
+
+            // أوامر الكمبيوتر: قطع النت
+            val blockedFromPc = q?.optBoolean("blocked") ?: false
+            val localBlocked = Prefs.vpnRequested
+            val finalBlocked = blockedFromPc || localBlocked
+            setVpn(finalBlocked && (!Prefs.onlyWifi || onWifi()))
+
+            // مواقيت الصلاة من الكمبيوتر
+            val tm = st.optJSONObject("prayer")?.optJSONObject("timings")
+            if (tm != null) Prefs.timings = tm.toString()
+
+            lastOkAt = System.currentTimeMillis()
+            setText("🟢 متصل بالكمبيوتر")
+        } catch (e: SecurityException) {
+            setText("🔑 كود الـ PIN غلط — اربط تاني")
+            applyLocalState()
+        } catch (e: Exception) {
+            // الكمبيوتر مش متاح — الهاتف يفضل مستقل ويحسب
+            setText("🟡 الكمبيوتر مش متاح — مستقل")
+            applyLocalState()
+        }
+    }
+
+    /** تطبيق الحالة المحلية (اللي المستخدم ظبطها من الواجهة أو السيرفر المحلي). */
+    private fun applyLocalState() {
+        // قطع النت المحلي
+        setVpn(Prefs.vpnRequested && (!Prefs.onlyWifi || onWifi()))
+        // قفل التطبيقات المحلي
+        // Prefs.lockActive بتتظبط من الواجهة/الجدول المحلي
     }
 
     private fun wifiBytes(): Long {
@@ -143,16 +203,24 @@ class SyncService : Service() {
             setText("⚠ فعّل صلاحية حجب النت من التطبيق (الصلاحيات ← VPN)")
             return
         }
-        startService(Intent(this, BlockVpnService::class.java).setAction(if (want) "start" else "stop"))
+        try {
+            startService(Intent(this, BlockVpnService::class.java).setAction(if (want) "start" else "stop"))
+        } catch (_: Exception) {}
     }
 
     // ---------- الأذان ----------
-    private val prayerNames = mapOf("Fajr" to "الفجر", "Dhuhr" to "الظهر", "Asr" to "العصر", "Maghrib" to "المغرب", "Isha" to "العشاء")
+    private val prayerNames = mapOf(
+        "Fajr" to "الفجر",
+        "Dhuhr" to "الظهر",
+        "Asr" to "العصر",
+        "Maghrib" to "المغرب",
+        "Isha" to "العشاء"
+    )
 
     private fun adhanCheck() {
         val t = Prefs.timings
         if (t.isEmpty()) return
-        val js = JSONObject(t)
+        val js = try { JSONObject(t) } catch (_: Exception) { return }
         val now = Date()
         val hm = SimpleDateFormat("HH:mm", Locale.US).format(now)
         val day = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(now)
@@ -173,17 +241,24 @@ class SyncService : Service() {
     // ---------- الإشعارات ----------
     private fun createChannels() {
         val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel("sync", "الاتصال بالكمبيوتر", NotificationManager.IMPORTANCE_LOW))
+        nm.createNotificationChannel(
+            NotificationChannel("sync", "الحالة", NotificationManager.IMPORTANCE_LOW)
+        )
         val ch = NotificationChannel("adhan", "الأذان", NotificationManager.IMPORTANCE_HIGH)
         ch.setSound(
             Settings.System.DEFAULT_ALARM_ALERT_URI,
-            AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
+            AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ALARM)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
         )
         nm.createNotificationChannel(ch)
     }
 
     private fun buildNotif(text: String): Notification {
-        val pi = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val pi = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
+        )
         return Notification.Builder(this, "sync")
             .setSmallIcon(android.R.drawable.ic_lock_idle_lock)
             .setContentTitle("FocusLock XPLUS")
