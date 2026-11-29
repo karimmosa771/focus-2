@@ -29,7 +29,6 @@ class MainActivity : Activity() {
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         }
-        // تشغيل السيرفر تلقائي لو مفعل
         if (Prefs.serverEnabled) ApiServer.start(this)
         buildUi()
         startSync()
@@ -95,7 +94,6 @@ class MainActivity : Activity() {
         if (ApiServer.isRunning()) {
             web.loadUrl("http://127.0.0.1:${ApiServer.PORT}/")
         } else {
-            // fallback: نفتح من assets مباشرة (لكن الـ API مش هيشتغل)
             web.loadUrl("file:///android_asset/ui/index.html")
         }
         refreshStatus()
